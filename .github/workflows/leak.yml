@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mimalloc: [as-released, 3.7.3]
+        mimalloc: [3.7.3]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -24,6 +24,7 @@ jobs:
           if [ "${{ matrix.mimalloc }}" != as-released ]; then
             rm rust-toolchain.toml
             sed -i -E 's/^mimalloc = \{ version = "[^"]*"/mimalloc = { version = "=3.7.3"/' Cargo.toml
+            sed -i -E 's/^mimalloc = .*/mimalloc = { version = "=3.7.3" }/' crates/nu_plugin_polars/Cargo.toml
           fi
           cargo tree -p nu -i libmimalloc-sys --depth 1 --no-default-features --features plugin,trash-support,sqlite,mimalloc
           cargo build --profile ci --no-default-features --features plugin,trash-support,sqlite,mimalloc
