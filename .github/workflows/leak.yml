@@ -17,13 +17,13 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          mkdir old && cd old && gh release download ${{ matrix.version }} -R nushell/nushell -p '*x86_64-pc-windows-msvc.zip' && unzip -q *.zip && cd ..
+          mkdir old && cd old && gh release download ${{ matrix.version }} -R nushell/nushell -p '*x86_64-pc-windows-msvc.zip' && 7z x -y *.zip > /dev/null && cd ..
           "$(find old -name nu.exe | head -1)" -n --no-std-lib leak.nu
   build:
     strategy:
       fail-fast: false
       matrix:
-        allocator: ["3.7.3", "0.1.43"]
+        allocator: ["0.1.43"]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -31,12 +31,11 @@ jobs:
       - name: Pick the allocator
         shell: bash
         run: |
-          sed -i.bak 's/^mimalloc = { version = "3.7.3"/mimalloc = { version = "=${{ matrix.allocator }}"/' Cargo.toml
-          if [ "${{ matrix.allocator }}" = 0.1.43 ]; then cargo update -p libmimalloc-sys --precise 0.1.39; fi
-          cargo tree -p nu -i libmimalloc-sys --depth 1 --no-default-features --features mimalloc
+          if [ "${{ matrix.allocator }}" = 0.1.43 ]; then cp toml-old Cargo.toml; cp lock-old Cargo.lock; fi
+          cargo tree --locked -p nu -i libmimalloc-sys --depth 1 --no-default-features --features mimalloc
       - name: Build
         shell: bash
-        run: cargo build --profile ci --no-default-features --features plugin,trash-support,sqlite,mimalloc
+        run: cargo build --locked --profile ci --no-default-features --features plugin,trash-support,sqlite,mimalloc
       - name: Measure
         shell: bash
         run: target/ci/nu -n --no-std-lib leak.nu
