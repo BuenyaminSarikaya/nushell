@@ -5,28 +5,38 @@ on:
 permissions:
   contents: read
 jobs:
-  memory:
+  release:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-        allocator: ["3.7.3", "0.1.43", standard]
-        exclude:
-          - { os: macos-latest, allocator: "0.1.43" }
-          - { os: ubuntu-latest, allocator: "0.1.43" }
-    runs-on: ${{ matrix.os }}
+        version: [0.102.0, 0.103.0]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Measure
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir old && cd old && gh release download ${{ matrix.version }} -R nushell/nushell -p '*x86_64-pc-windows-msvc.zip' && unzip -q *.zip && cd ..
+          "$(find old -name nu.exe | head -1)" -n --no-std-lib leak.nu
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        allocator: ["3.7.3", "0.1.43"]
+    runs-on: windows-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Pick the allocator
         shell: bash
         run: |
-          if [ "${{ matrix.allocator }}" = standard ]; then echo 'FLAGS=--no-default-features --features plugin,trash-support,sqlite' >> "$GITHUB_ENV"
-          else sed -i.bak 's/^mimalloc = { version = "3.7.3"/mimalloc = { version = "=${{ matrix.allocator }}"/' Cargo.toml; echo 'FLAGS=--no-default-features --features plugin,trash-support,sqlite,mimalloc' >> "$GITHUB_ENV"; fi
-          grep '^mimalloc' Cargo.toml
+          sed -i.bak 's/^mimalloc = { version = "3.7.3"/mimalloc = { version = "=${{ matrix.allocator }}"/' Cargo.toml
+          if [ "${{ matrix.allocator }}" = 0.1.43 ]; then cargo update -p libmimalloc-sys --precise 0.1.39; fi
+          cargo tree -p nu -i libmimalloc-sys --depth 1 --no-default-features --features mimalloc
       - name: Build
         shell: bash
-        run: cargo build --profile ci $FLAGS
+        run: cargo build --profile ci --no-default-features --features plugin,trash-support,sqlite,mimalloc
       - name: Measure
         shell: bash
         run: target/ci/nu -n --no-std-lib leak.nu
