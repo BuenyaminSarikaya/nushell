@@ -1,13 +1,13 @@
 print (version | select version allocator build_target | to nuon)
 mkdir leakdir; cd leakdir
 for i in 0..<1500 { touch $"a-file-with-a-somewhat-longer-name-($i).txt" }
-def memory [] { ps | where pid == $nu.pid | first | [$in.mem $in.virtual] }
+def memory [] { ps --long | where pid == $nu.pid | first | [$in.mem $in.private?] }
 def show [name: string, code: closure] {
   print $"== ($name)"
   for round in 1..12 {
     for _ in 1..40 { do $code }
     let m = memory
-    print $"round ($round): resident ($m.0) virtual ($m.1)"
+    print $"round ($round): resident ($m.0) private ($m.1)"
   }
 }
 show "ls" { ls | ignore }
