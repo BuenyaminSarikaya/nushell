@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        allocator: ["0.1.43"]
+        allocator: ["0.1.43", "3.7.3"]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:

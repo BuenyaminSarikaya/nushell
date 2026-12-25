@@ -11,5 +11,5 @@ def show [name: string, code: closure] {
   }
 }
 show "issue 2.1: ls ...(glob **/*)" { ls ...(glob **/*) | ignore }
-show "issue 2.2: 0..200 | each { ls }" { 0..200 | each { ls } | ignore }
-show "par-each" { for _ in 1..60 { 1..2000 | par-each {|x| [$x ($x | into string) {a: $x}] } | ignore } }
+show "issue 2.2: 0..500 | each { ls }" { seq 0 500 | each { ls } | ignore }
+show "par-each" { for _ in 1..60 { seq 1 2000 | par-each {|x| [$x ($x | into string) {a: $x}] } | ignore } }
