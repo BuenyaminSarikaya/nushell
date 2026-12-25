@@ -1,0 +1,32 @@
+name: Memory over time
+on:
+  push:
+    branches: [leak-test]
+permissions:
+  contents: read
+jobs:
+  memory:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        allocator: ["3.7.3", "0.1.43", standard]
+        exclude:
+          - { os: macos-latest, allocator: "0.1.43" }
+          - { os: ubuntu-latest, allocator: "0.1.43" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick the allocator
+        shell: bash
+        run: |
+          if [ "${{ matrix.allocator }}" = standard ]; then echo 'FLAGS=--no-default-features --features plugin,trash-support,sqlite' >> "$GITHUB_ENV"
+          else sed -i.bak 's/^mimalloc = { version = "3.7.3"/mimalloc = { version = "=${{ matrix.allocator }}"/' Cargo.toml; echo 'FLAGS=--no-default-features --features plugin,trash-support,sqlite,mimalloc' >> "$GITHUB_ENV"; fi
+          grep '^mimalloc' Cargo.toml
+      - name: Build
+        shell: bash
+        run: cargo build --profile ci $FLAGS
+      - name: Measure
+        shell: bash
+        run: target/ci/nu -n --no-std-lib leak.nu

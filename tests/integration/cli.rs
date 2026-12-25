@@ -2659,3 +2659,37 @@ fn nu_check_debug_does_not_print_duplicate_error() -> TestResult {
 
     Ok(())
 }
+
+/// `ls` and `par-each` create values in one thread and drop them in another. An earlier version of
+/// mimalloc never reused that memory on Windows (#15311).
+#[test]
+#[deps(NU)]
+fn memory_is_reused_across_threads(playground: Playground) -> Result {
+    for i in 0..500 {
+        playground.empty_file(format!("file-with-a-somewhat-longer-name-{i}.txt"))?;
+    }
+    let code = "
+        def work [rounds: int] {
+            for _ in 1..$rounds {
+                ls | each {|file| $file.name } | ignore
+                1..200 | par-each {|x| [$x ($x | into string) {a: $x}] } | ignore
+            }
+        }
+        def memory [] { ps | where pid == $nu.pid | first | [$in.mem $in.virtual] }
+        work 50
+        let before = memory
+        work 300
+        let after = memory
+        [($after.0 - $before.0 | into int) ($after.1 - $before.1 | into int)] | to json --raw
+    ";
+    let output: String = test()
+        .cwd(playground.path())
+        .run_with_data("let code; nu -n --no-std-lib -c $code", code)?;
+    let growth: Vec<i64> = serde_json::from_str(&output).expect(&output);
+    println!(
+        "resident: {} bytes, virtual: {} bytes",
+        growth[0], growth[1]
+    );
+    assert!(growth[0] < 30_000_000, "resident memory grew: {growth:?}");
+    Ok(())
+}
