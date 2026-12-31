@@ -1,0 +1,14 @@
+name: mac-config
+on: { push: { branches: [proto/mac-config-ci] } }
+permissions: { contents: read }
+jobs:
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --profile ci -p nu-config
+      - run: cargo build --locked --profile ci
+      - run: bash mac-test.sh "$PWD/target/ci/nu"
+      - run: cargo test --locked --profile ci -p nu --test tests -- config_path
