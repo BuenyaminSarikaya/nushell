@@ -1,0 +1,49 @@
+name: bundle
+on: { push: { branches: [proto/bundle-ci] } }
+permissions: { contents: read }
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo build --locked --profile ci
+      - run: mkdir -p out && cp target/ci/nu* out/ && rm -f out/*.d out/*.pdb && bash bundle-test/make.sh "$PWD/out/nu" "$PWD/native/app"
+      - run: bash bundle-test/run.sh "$PWD/native/app"
+      - uses: actions/upload-artifact@v4
+        with: { name: "nu-${{ matrix.os }}", path: out }
+  cross:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: nus }
+      - run: |
+          find nus -type f; chmod +x nus/nu-ubuntu-latest/nu
+          for d in nus/*; do
+            os=${d#nus/nu-}; exe=$(ls $d/nu* | head -1); mkdir -p cross/$os; ext=; case $exe in *.exe) ext=.exe;; esac
+            bash bundle-test/make.sh "$PWD/nus/nu-ubuntu-latest/nu" "$PWD/cross/$os/app$ext" --bundle-nu "$PWD/$exe" || echo "FAILED $os"
+          done; ls -laR cross
+      - uses: actions/upload-artifact@v4
+        with: { name: cross, path: cross }
+  run:
+    needs: cross
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: cross, path: cross }
+      - run: chmod +x cross/${{ matrix.os }}/app*; bash bundle-test/run.sh "$PWD/cross/${{ matrix.os }}/app"
