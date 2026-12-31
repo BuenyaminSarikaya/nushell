@@ -8,5 +8,17 @@ t "only .config" "$D"
 rm -rf "$H/Library"; mkdir -p "$P/vendor/autoload"; t "only data in the platform dir" "$D"
 echo > "$P/config.nu"; t "both" "$P"
 t "XDG wins" "$H/x/nushell" XDG_CONFIG_HOME="$H/x"
-mkdir -p "$H/m"; rm -rf "$D"; mv "$P" "$D"; t "after moving the folder" "$D"
+env -u XDG_CONFIG_HOME HOME="$H" "$nu" -i -c 'null' 2>&1 | grep -q "doesn't use the config in $D" && echo "ok: warning" || { echo "BAD: no warning"; bad=1; }
+rm "$P/config.nu"; echo ls > "$P/history.txt"; t "only a history in the platform dir" "$D"
+[ "$(env -u XDG_CONFIG_HOME HOME="$H" "$nu" -c '$nu.history-path')" = "$P/history.txt" ] && echo "ok: history stays" || { echo "BAD: history"; bad=1; }
+rm -rf "$D"; echo '$env.FROM = "moved"' > "$P/config.nu"
+cat > "$H/type.exp" <<X
+set timeout 40
+spawn env -u XDG_CONFIG_HOME HOME=$H $nu
+sleep 5
+send -- "exec nu -n -c \\"mkdir ~/.config/nushell; cd \`~/Library/Application Support/nushell\`; ls -a | where name not-in \\[vendor completions\\] | each {|file| mv \\$file.name ~/.config/nushell } | ignore\\"\r"
+expect eof
+X
+PATH="$(dirname "$nu"):$PATH" expect "$H/type.exp" | tail -3
+t "after moving in the REPL" "$D"; ls -A "$P" "$D"
 exit $bad
