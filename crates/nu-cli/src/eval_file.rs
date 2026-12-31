@@ -12,7 +12,10 @@ use nu_protocol::{
     report_parse_error,
     shell_error::io::*,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Entry point for evaluating a file.
 ///
@@ -99,6 +102,44 @@ pub fn evaluate_file(
         engine_state,
         stack,
         input,
+        true,
+    )
+}
+
+/// Entry point for evaluating the script that a bundled program carries.
+///
+/// For the script, the `program` takes the place of its file. `source` is the path the script has
+/// among the bundled files, which the paths in it are relative to.
+pub fn evaluate_bundled_script(
+    program: &Path,
+    source: &Path,
+    contents: &[u8],
+    args: &[String],
+    engine_state: &mut EngineState,
+    stack: &mut Stack,
+    input: PipelineData,
+) -> Result<(), ShellError> {
+    engine_state.file = Some(source.to_owned());
+    let dir = program.parent().unwrap_or(program);
+    for (name, path) in [
+        ("FILE_PWD", dir),
+        ("CURRENT_FILE", program),
+        ("PROCESS_PATH", program),
+    ] {
+        let path = Value::string(path.to_string_lossy(), Span::unknown());
+        stack.add_env_var(name.to_string(), path);
+    }
+    let name = program.file_stem().unwrap_or(program.as_os_str());
+    evaluate_script(
+        &name.to_string_lossy(),
+        &source.to_string_lossy(),
+        contents,
+        args,
+        engine_state,
+        stack,
+        input,
+        // They were shown when the program was made.
+        false,
     )
 }
 
@@ -119,13 +160,15 @@ pub fn evaluate_stdin_script(
         engine_state,
         stack,
         PipelineData::empty(),
+        true,
     )
 }
 
 /// Evaluate the `contents` of a script, and its `main` command if there is one.
 ///
 /// `script_name` replaces `main` in help and error messages. `source_name` is where the script
-/// comes from, normally the path of the file.
+/// comes from, normally the path of the file. `warn` is whether to report warnings of the parser.
+#[allow(clippy::too_many_arguments)]
 fn evaluate_script(
     script_name: &str,
     source_name: &str,
@@ -134,6 +177,7 @@ fn evaluate_script(
     engine_state: &mut EngineState,
     stack: &mut Stack,
     input: PipelineData,
+    warn: bool,
 ) -> Result<(), ShellError> {
     // we'll need the script name repeatedly; keep both String and bytes
     let script_name = script_name.to_string();
@@ -143,7 +187,9 @@ fn evaluate_script(
     trace!("parsing file: {source_name}");
     let block = parse(&mut working_set, Some(source_name), contents, false);
 
-    report_parse_warnings(None, &working_set);
+    if warn {
+        report_parse_warnings(None, &working_set);
+    }
 
     // If any parse errors were found, report the first error and exit.
     if let Some(err) = working_set.parse_errors.first() {

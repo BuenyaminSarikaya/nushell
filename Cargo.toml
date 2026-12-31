@@ -364,6 +364,7 @@ nu-utils = { workspace = true, features = ["os"] }
 reedline = { workspace = true, features = ["bashisms"] }
 
 crossterm = { workspace = true }
+libsui = "0.16.4"
 ctrlc = { workspace = true }
 dirs = { workspace = true }
 log = { workspace = true }

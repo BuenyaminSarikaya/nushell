@@ -1,3 +1,4 @@
+use crate::bundle::Bundle;
 use crate::{
     command,
     config_files::{self, setup_config},
@@ -6,8 +7,8 @@ use log::trace;
 #[cfg(feature = "plugin")]
 use nu_cli::read_plugin_file;
 use nu_cli::{
-    EvaluateCommandsOpts, end_if_stdout_is_closed, evaluate_commands, evaluate_file, evaluate_repl,
-    evaluate_stdin_script,
+    EvaluateCommandsOpts, end_if_stdout_is_closed, evaluate_bundled_script, evaluate_commands,
+    evaluate_file, evaluate_repl, evaluate_stdin_script,
 };
 use nu_config::ConfigFileKind;
 use nu_engine::exit::kill_jobs_and_exit;
@@ -232,6 +233,35 @@ pub(crate) fn run_file(
         use_color,
         |engine_state, stack| {
             evaluate_file(script_name, &args_to_script, engine_state, stack, input)
+        },
+    );
+}
+
+/// Run the script that this program carries.
+pub(crate) fn run_bundle(
+    engine_state: &mut EngineState,
+    stack: Stack,
+    parsed_cli: command::ParsedCli,
+    use_color: bool,
+    input: PipelineData,
+    bundle: &Bundle,
+) {
+    trace!("run_bundle");
+    run_script(
+        engine_state,
+        stack,
+        parsed_cli.nu,
+        use_color,
+        |engine_state, stack| {
+            evaluate_bundled_script(
+                bundle.program(),
+                &bundle.script_path(),
+                bundle.script().as_bytes(),
+                &parsed_cli.args_to_script,
+                engine_state,
+                stack,
+                input,
+            )
         },
     );
 }

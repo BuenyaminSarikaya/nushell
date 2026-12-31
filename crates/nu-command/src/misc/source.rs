@@ -1,7 +1,10 @@
 use nu_engine::{FileVarsGuard, command_prelude::*, get_eval_block_with_early_return};
 use nu_path::{absolute_with, is_windows_device_path};
 use nu_protocol::{
-    PipelineExecutionData, engine::CommandType, ir::ParserInfo, shell_error::io::IoError,
+    PipelineExecutionData,
+    engine::{CommandType, StateWorkingSet},
+    ir::ParserInfo,
+    shell_error::io::IoError,
 };
 use std::path::{Path, PathBuf};
 
@@ -14,7 +17,10 @@ pub(crate) fn sourced_file_path(
     span: Span,
 ) -> Result<PathBuf, ShellError> {
     let cwd = engine_state.cwd_as_string(Some(stack))?;
-    if is_windows_device_path(path) {
+    let is_virtual = StateWorkingSet::new(engine_state)
+        .find_virtual_path(&path.to_string_lossy())
+        .is_some();
+    if is_virtual || is_windows_device_path(path) {
         return Ok(path.to_path_buf());
     }
     let file_path =

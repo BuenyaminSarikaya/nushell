@@ -825,7 +825,7 @@ pub fn find_in_dirs(
                 virtual_path,
             ));
         } else {
-            let abs_virtual_filename = actual_cwd.join(filename);
+            let abs_virtual_filename = nu_path::expand_path(actual_cwd.join(filename), false);
             let abs_virtual_filename = abs_virtual_filename.to_string_lossy();
 
             if let Some(virtual_path) = working_set.find_virtual_path(&abs_virtual_filename) {
@@ -857,15 +857,18 @@ pub fn find_in_dirs(
             .as_list()
             .ok()?
             .iter()
-            .map(|lib_dir| -> Option<PathBuf> {
+            .find_map(|lib_dir| -> Option<ParserPath> {
                 let dir = lib_dir.to_path().ok()?;
                 let dir_abs = absolute_with(dir, actual_cwd).ok()?;
                 let path = absolute_with(filename, dir_abs).ok()?;
-                path.exists().then_some(path)
+                let name = nu_path::expand_path(&path, false);
+                let name = name.to_string_lossy();
+                if let Some(virtual_path) = working_set.find_virtual_path(&name) {
+                    let path = ParserPath::from_virtual_path(working_set, &name, virtual_path);
+                    return Some(path);
+                }
+                path.exists().then_some(ParserPath::RealPath(path))
             })
-            .find(Option::is_some)
-            .flatten()
-            .map(ParserPath::RealPath)
     }
 
     pub fn find_in_dirs_old(

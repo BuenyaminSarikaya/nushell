@@ -1,3 +1,4 @@
+mod bundle;
 mod command;
 mod command_context;
 mod config_files;
@@ -18,7 +19,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[cfg(feature = "lsp")]
 use crate::run::run_lsp;
 use crate::{
-    command::{ParsedCli, RunMode, parse_cli_args_from_env},
+    command::{ParsedCli, RunMode, parse_cli_args, parse_cli_args_from_env},
     logger::{configure, logger},
 };
 use log::{Level, trace};
@@ -34,12 +35,12 @@ use nu_engine::{
 use nu_path::absolute_with;
 use nu_protocol::{
     ByteStream, Config, IntoValue, PipelineData, ShellError, Span, Spanned, Type, Value,
-    engine::{EngineState, Stack},
+    engine::{EngineState, Stack, StateWorkingSet},
     record, report_shell_error,
 };
 use nu_std::load_standard_library;
 use nu_utils::perf;
-use run::{run_commands, run_file, run_repl, run_stdin_script};
+use run::{run_bundle, run_commands, run_file, run_repl, run_stdin_script};
 use signals::ctrlc_protection;
 use std::{
     borrow::Cow,
@@ -84,6 +85,19 @@ fn resolve_current_dir(
         }
     };
     nu_path::strip_trailing_slash(&dir).into_owned()
+}
+
+/// Set the constant `$NU_LIB_DIRS`.
+fn set_lib_dirs(working_set: &mut StateWorkingSet, dirs: &[String]) {
+    // No source span — built-in constant defined at startup
+    let var_id = working_set.add_variable(
+        b"$NU_LIB_DIRS".into(),
+        Span::unknown(),
+        Type::List(Box::new(Type::String)),
+        false, // is_mutable
+    );
+    let dirs = dirs.iter().map(|dir| Value::string(dir, Span::unknown()));
+    working_set.set_variable_const_val(var_id, Value::list(dirs.collect(), Span::unknown()));
 }
 
 /// Get the current working directory from the environment.
@@ -169,7 +183,15 @@ fn main() -> Result<()> {
 
     // Parse commandline args very early and load experimental options to allow loading different
     // commands based on experimental options.
-    let parsed = parse_cli_args_from_env().unwrap_or_else(|err| {
+    let bundle = bundle::Bundle::of_this_program().unwrap_or_else(|err| {
+        report_shell_error(None, &engine_state, &err);
+        std::process::exit(1)
+    });
+    let parsed = match &bundle {
+        Some(bundle) => parse_cli_args(bundle.command_line(std::env::args_os().skip(1))),
+        None => parse_cli_args_from_env(),
+    }
+    .unwrap_or_else(|err| {
         report_shell_error(None, &engine_state, &err.into());
         std::process::exit(1)
     });
@@ -319,7 +341,7 @@ fn main() -> Result<()> {
     let mut default_nu_plugin_dirs_path = engine_state.config_dirs.config_home.clone();
     default_nu_plugin_dirs_path.push("plugins");
     engine_state.add_env_var("NU_PLUGIN_DIRS".to_string(), Value::test_list(vec![]));
-    let mut working_set = nu_protocol::engine::StateWorkingSet::new(&engine_state);
+    let mut working_set = StateWorkingSet::new(&engine_state);
     // No source span — this is a built-in variable defined at startup
     let var_id = working_set.add_variable(
         b"$NU_PLUGIN_DIRS".into(),
@@ -483,7 +505,7 @@ fn main() -> Result<()> {
 
     // Set up NU_LIB_DIRS: constant = defaults + env + -I, env = env + -I
     start_time = nu_utils::time::Instant::now();
-    {
+    let lib_dirs = {
         /// Parse a string into a list of paths, splitting on the given separators.
         fn parse_path_list(value: &str, separators: &[char]) -> Vec<String> {
             value
@@ -527,33 +549,27 @@ fn main() -> Result<()> {
         ];
         let all_lib_dirs: Vec<String> = user_lib_dirs.into_iter().chain(default_paths).collect();
 
-        // Convert to Value list for setting env vars and constants
-        // No source span — these are startup-computed library directory paths
-        let all_lib_dir_values: Vec<Value> = all_lib_dirs
-            .iter()
-            .map(|s| Value::string(s.clone(), Span::unknown()))
-            .collect();
+        // A bundled script gets the same files on each computer.
+        let all_lib_dirs = bundle
+            .as_ref()
+            .map_or(all_lib_dirs, |bundle| bundle.lib_dirs());
 
         // Set $env.NU_LIB_DIRS to the full list (defaults + user-set)
         // No source span — startup env var setup
+        let values = all_lib_dirs
+            .iter()
+            .map(|dir| Value::string(dir, Span::unknown()));
         engine_state.add_env_var(
             "NU_LIB_DIRS".to_string(),
-            Value::list(all_lib_dir_values.clone(), Span::unknown()),
+            Value::list(values.collect(), Span::unknown()),
         );
 
         // Set $NU_LIB_DIRS as a constant with the same full list
-        let mut working_set = nu_protocol::engine::StateWorkingSet::new(&engine_state);
-        // No source span — built-in constant defined at startup
-        let var_id = working_set.add_variable(
-            b"$NU_LIB_DIRS".into(),
-            Span::unknown(),
-            Type::List(Box::new(Type::String)),
-            false, // is_mutable
-        );
-        working_set
-            .set_variable_const_val(var_id, Value::list(all_lib_dir_values, Span::unknown()));
+        let mut working_set = StateWorkingSet::new(&engine_state);
+        set_lib_dirs(&mut working_set, &all_lib_dirs);
         engine_state.merge_delta(working_set.render())?;
-    }
+        all_lib_dirs
+    };
     perf!("$env.NU_LIB_DIRS/$NU_LIB_DIRS setup", start_time, use_color);
 
     // No source span — startup constant
@@ -572,6 +588,49 @@ fn main() -> Result<()> {
     // Set up the $nu constant before the IDE commands and the config files, which both read it
     engine_state.generate_nu_constant();
     perf!("create_nu_constant", start_time, use_color);
+
+    if let Some(output) = &parsed_nu_cli_args.bundle {
+        let absolute = |path: &String| nu_path::expand_path_with(path, &init_cwd, true);
+        let lib_dirs: Vec<_> = lib_dirs.iter().map(absolute).collect();
+        let nu = parsed_nu_cli_args.bundle_nu.as_ref().map(absolute);
+        let mut flags: Vec<String> = nu_experimental::ALL
+            .iter()
+            .filter(|option| {
+                // Only what was changed: naming a deprecated option gives a warning.
+                option.get() != matches!(option.status(), nu_experimental::Status::OptOut)
+            })
+            .map(|option| {
+                format!(
+                    "--experimental-options={}={}",
+                    option.identifier(),
+                    option.get()
+                )
+            })
+            .collect();
+        if parsed_nu_cli_args.redirect_stdin.is_some() {
+            flags.push("--stdin".into());
+        }
+        let result = bundle::create(
+            &mut engine_state,
+            &absolute(&script_name),
+            &absolute(output),
+            nu.as_deref(),
+            &lib_dirs,
+            flags,
+        );
+        if let Err(err) = result {
+            report_shell_error(None, &engine_state, &err);
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    // The files of a bundled program, after the paths that the standard library has
+    if let Some(bundle) = &bundle {
+        let mut working_set = StateWorkingSet::new(&engine_state);
+        bundle.add_files(&mut working_set);
+        engine_state.merge_delta(working_set.render())?;
+    }
 
     // IDE commands
     if let Some(ide_goto_def) = parsed_nu_cli_args.ide_goto_def {
@@ -798,6 +857,22 @@ fn main() -> Result<()> {
             );
 
             // Commands exit when done, even with `-i`: their jobs must not outlive Nu.
+            kill_jobs_and_exit(&engine_state, 0)
+        }
+        RunMode::Script if let Some(bundle) = &bundle => {
+            run_bundle(
+                &mut engine_state,
+                stack,
+                ParsedCli {
+                    nu: parsed_nu_cli_args,
+                    script_name,
+                    args_to_script,
+                },
+                use_color,
+                input,
+                bundle,
+            );
+
             kill_jobs_and_exit(&engine_state, 0)
         }
         RunMode::Script => {

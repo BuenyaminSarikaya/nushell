@@ -484,6 +484,8 @@ const CLI_FLAGS: &[CliFlag] = &[
 // Container for parsed CLI values before conversion to NushellCliArgs.
 #[derive(Clone, Debug, Default)]
 struct CliValues {
+    bundle: Option<String>,
+    bundle_nu: Option<String>,
     redirect_stdin: Option<Spanned<String>>,
     login_shell: Option<Spanned<String>>,
     interactive_shell: Option<Spanned<String>>,
@@ -795,6 +797,10 @@ fn parse_cli_args_with_command_line(
                     .get_or_insert_with(Vec::new)
                     .extend(parsed.into_iter().map(spanned_value));
             }
+            Long("bundle") => cli.bundle = Some(parse_string_value(&mut parser, "bundle")?),
+            Long("bundle-nu") => {
+                cli.bundle_nu = Some(parse_string_value(&mut parser, "bundle-nu")?)
+            }
             Long("stdin") => cli.redirect_stdin = Some(spanned_true()),
             Long("experimental-options") => {
                 let values = parse_experimental_options(&mut parser)?;
@@ -929,6 +935,8 @@ fn parse_cli_args_with_command_line(
 
     Ok(ParsedCli {
         nu: NushellCliArgs {
+            bundle: cli.bundle,
+            bundle_nu: cli.bundle_nu,
             redirect_stdin: cli.redirect_stdin,
             login_shell: cli.login_shell,
             interactive_shell: cli.interactive_shell,
@@ -1774,6 +1782,8 @@ fn value_hint(value: ValueHint) -> &'static str {
 // Parsed Nushell CLI arguments used by main and run paths.
 #[derive(Clone, Debug)]
 pub(crate) struct NushellCliArgs {
+    pub(crate) bundle: Option<String>,
+    pub(crate) bundle_nu: Option<String>,
     pub(crate) redirect_stdin: Option<Spanned<String>>,
     pub(crate) login_shell: Option<Spanned<String>>,
     pub(crate) interactive_shell: Option<Spanned<String>>,
