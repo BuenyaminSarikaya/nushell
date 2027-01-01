@@ -4,6 +4,7 @@ use nu_protocol::{Config, HistoryConfig, HistoryFileFormat};
 use nu_test_support::prelude::*;
 use nu_test_support::tester::NuTester;
 use reedline::{History, HistoryItem, SqliteBackedHistory};
+use rstest::rstest;
 
 const IMPORT_SINGLE_HISTORY_RECORD: &str = "[[command start_timestamp duration exit_status cwd]; ['echo hi' (date now) 30ms 0 /tmp]] | history import";
 const IMPORT_THREE_HISTORY_RECORDS: &str = "[[command start_timestamp duration exit_status cwd]; ['echo one' (date now) 10ms 0 /tmp] ['echo two' (date now) 20ms 0 /tmp] ['echo three' (date now) 30ms 0 /tmp]] | history import";
@@ -175,4 +176,46 @@ fn sqlite_history_excludes_current_history_item(playground: Playground) -> Resul
         .run("history | get command")
         .expect_value_eq(["echo one", "echo two"])?;
     tester.run("history | length").expect_value_eq(2)
+}
+
+#[rstest]
+#[case::list("history | where command =~ secret | history delete")]
+#[case::whole_row("history | where command == 'echo secret' | first | history delete")]
+#[case::text("'echo secret' | history delete")]
+#[case::strings("['echo secret' 'not there'] | history delete")]
+fn history_delete_removes_every_entry_with_the_command(
+    #[case] delete: &str,
+    #[values(false, true)] sqlite: bool,
+    #[ignore] playground: Playground,
+) -> Result {
+    let format = match sqlite {
+        true => HistoryFileFormat::Sqlite,
+        false => HistoryFileFormat::Plaintext,
+    };
+    let mut tester = test().with_history(playground.path().join("nushell"), format);
+    let () = tester.run("['echo secret' ls 'echo secret' pwd] | history import")?;
+
+    let () = tester.run(delete)?;
+    tester
+        .run("history | get command")
+        .expect_value_eq(["ls", "pwd"])
+}
+
+#[test]
+fn history_delete_empties_the_history(playground: Playground) -> Result {
+    let mut tester = test().with_sqlite_history(playground.path().join("nushell"));
+    let () = tester.run(IMPORT_THREE_HISTORY_RECORDS)?;
+    let () = tester.run("history | history delete")?;
+    tester.run("history | length").expect_value_eq(0)
+}
+
+#[test]
+fn history_delete_needs_the_command_column(playground: Playground) -> Result {
+    let mut tester = test().with_sqlite_history(playground.path().join("nushell"));
+    let () = tester.run(IMPORT_SINGLE_HISTORY_RECORD)?;
+    let err = tester
+        .run("history | select cwd | history delete")
+        .expect_shell_error()?;
+    assert!(matches!(err, ShellError::CantFindColumn { .. }), "{err:?}");
+    tester.run("history | length").expect_value_eq(1)
 }

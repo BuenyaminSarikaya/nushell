@@ -1,7 +1,9 @@
 mod fields;
 mod history_;
+mod history_delete;
 
 pub use history_::History;
+pub use history_delete::HistoryDelete;
 
 // if more history formats are added, will need to reconsider this
 #[cfg(feature = "sqlite")]
